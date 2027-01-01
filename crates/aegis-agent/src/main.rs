@@ -9,7 +9,7 @@ const KIND_PROCESS_EXEC: u8 = 1;
 const QUEUE_CAPACITY: usize = 4_096;
 const BATCH_SIZE: usize = 128;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct ProcessExecEvent {
     abi_version: u16,
     kind: u8,
@@ -41,15 +41,7 @@ fn decode_event(bytes: &[u8]) -> Result<Option<ProcessExecEvent>> {
     if pid == 0 || comm.is_empty() {
         return Ok(None);
     }
-    Ok(Some(ProcessExecEvent {
-        abi_version,
-        kind,
-        pid,
-        uid,
-        gid,
-        timestamp_ns,
-        comm,
-    }))
+    Ok(Some(ProcessExecEvent { abi_version, kind, pid, uid, gid, timestamp_ns, comm }))
 }
 
 #[tokio::main]
@@ -61,16 +53,12 @@ async fn main() -> Result<()> {
     let api_url = std::env::var("AEGIS_API_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:8080".into());
     let token = std::env::var("AEGIS_INGEST_TOKEN").ok();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?;
 
     let mut bpf = Ebpf::load_file(&path)
         .with_context(|| format!("loading eBPF object {}", path.display()))?;
-    let program: &mut TracePoint = bpf
-        .program_mut("aegis_sched_process_exec")
-        .context("missing tracepoint program")?
-        .try_into()
+    let program: &mut TracePoint = bpf.program_mut("aegis_sched_process_exec")
+        .context("missing tracepoint program")?.try_into()
         .context("wrong eBPF program type")?;
     program.load()?;
     program.attach("sched", "sched_process_exec")?;
@@ -90,20 +78,15 @@ async fn main() -> Result<()> {
                 pending.push_back(event);
             }
         }
-
         if !pending.is_empty() {
             let batch: Vec<_> = pending.iter().take(BATCH_SIZE).cloned().collect();
-            let mut request = client
-                .post(format!("{api_url}/api/v1/events"))
-                .json(&batch);
+            let mut request = client.post(format!("{api_url}/api/v1/events")).json(&batch);
             if let Some(value) = &token {
                 request = request.bearer_auth(value);
             }
             match request.send().await {
                 Ok(response) if response.status().is_success() => {
-                    for _ in 0..batch.len() {
-                        pending.pop_front();
-                    }
+                    for _ in 0..batch.len() { pending.pop_front(); }
                     log::debug!("forwarded {} events; queue={} dropped={dropped}", batch.len(), pending.len());
                 }
                 Ok(response) => {
