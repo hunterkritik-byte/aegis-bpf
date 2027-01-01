@@ -6,7 +6,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, FromRow, PgPool};
-use std::{env, net::SocketAddr, time::{SystemTime, UNIX_EPOCH}};
+use std::{env, net::SocketAddr, time::{Duration, SystemTime, UNIX_EPOCH}};
 use tokio::net::TcpListener;
 
 const MAX_BATCH: usize = 256;
@@ -134,6 +134,24 @@ async fn main() -> anyhow::Result<()> {
         .execute(&db).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS process_events_received_id_idx ON process_events (received_at DESC, id DESC)")
         .execute(&db).await?;
+
+    let retention_days = env::var("AEGIS_EVENT_RETENTION_DAYS").ok()
+        .and_then(|value| value.parse::<i64>().ok()).unwrap_or(30);
+    anyhow::ensure!((1..=3650).contains(&retention_days), "AEGIS_EVENT_RETENTION_DAYS must be between 1 and 3650");
+    let cutoff = now_seconds() as i64 - retention_days * 86_400;
+    sqlx::query("DELETE FROM process_events WHERE received_at < $1").bind(cutoff).execute(&db).await?;
+    let cleanup_db = db.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(6 * 60 * 60));
+        loop {
+            interval.tick().await;
+            let cutoff = now_seconds() as i64 - retention_days * 86_400;
+            if let Err(error) = sqlx::query("DELETE FROM process_events WHERE received_at < $1")
+                .bind(cutoff).execute(&cleanup_db).await {
+                log::error!("event retention cleanup failed: {error}");
+            }
+        }
+    });
 
     let port = env::var("PORT").ok().and_then(|value| value.parse().ok()).unwrap_or(8080);
     let state = AppState { db, ingest_token, read_token };
