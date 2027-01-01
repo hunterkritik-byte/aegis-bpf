@@ -1,6 +1,6 @@
 # AEGIS-BPF
 
-**Rust-first Linux runtime telemetry, built from the kernel up.**
+**Rust-first Linux runtime telemetry, built from the kernel up.**\n\n[![CI](https://github.com/hunterkritik-byte/aegis-bpf/actions/workflows/ci.yml/badge.svg)](https://github.com/hunterkritik-byte/aegis-bpf/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 AEGIS-BPF is an open-source, observe-only Linux runtime sensor and event console. A Rust eBPF program observes process execution, an Aya userspace agent forwards versioned events, a Rust API validates and exposes them, and a Next.js console displays the real API data.
 
