@@ -30,17 +30,11 @@ struct ProcessExecEvent {
     comm: String,
 }
 
-#[derive(Clone, Debug, Serialize, FromRow)]
+#[derive(Clone, Debug, Serialize)]
 struct StoredEvent {
     id: i64,
     received_at: i64,
-    abi_version: i16,
-    kind: i16,
-    pid: i64,
-    uid: i64,
-    gid: i64,
-    timestamp_ns: i64,
-    comm: String,
+    event: ProcessExecEvent,
 }
 
 #[derive(Serialize)]
@@ -91,9 +85,17 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> Result<Jso
 
 async fn list_events(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<StoredEvent>>, StatusCode> {
     if !authorized(&headers, &state.read_token) { return Err(StatusCode::UNAUTHORIZED); }
-    let events = sqlx::query_as::<_, StoredEvent>(
+    let rows = sqlx::query_as::<_, (i64, i64, i16, i16, i64, i64, i64, i64, String)>(
         "SELECT id, received_at, abi_version, kind, pid, uid, gid, timestamp_ns, comm FROM process_events ORDER BY id DESC LIMIT $1"
     ).bind(MAX_EVENTS).fetch_all(&state.db).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let events = rows.into_iter().map(|(id, received_at, abi_version, kind, pid, uid, gid, timestamp_ns, comm)| StoredEvent {
+        id, received_at,
+        event: ProcessExecEvent {
+            abi_version: abi_version as u16, kind: kind as u8,
+            pid: pid as u32, uid: uid as u32, gid: gid as u32,
+            timestamp_ns: timestamp_ns as u64, comm,
+        },
+    }).collect();
     Ok(Json(events))
 }
 
