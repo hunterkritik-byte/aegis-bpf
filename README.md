@@ -1,12 +1,16 @@
 # AEGIS-BPF
 
-**Rust-first Linux runtime telemetry, built from the kernel up.**\n\n[![CI](https://github.com/hunterkritik-byte/aegis-bpf/actions/workflows/ci.yml/badge.svg)](https://github.com/hunterkritik-byte/aegis-bpf/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+**Rust-first Linux runtime telemetry, built from the kernel up.**
+
+[![CI](https://github.com/hunterkritik-byte/aegis-bpf/actions/workflows/ci.yml/badge.svg)](https://github.com/hunterkritik-byte/aegis-bpf/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 AEGIS-BPF is an open-source, observe-only Linux runtime sensor and event console. A Rust eBPF program observes process execution, an Aya userspace agent forwards versioned events, a Rust API validates and exposes them, and a Next.js console displays the real API data.
 
 > **Project maturity:** early development / preview. The current release is suitable for controlled testing on Linux hosts you administer. It is not a hardened endpoint security product. It does not block processes or prevent attacks. Events are persisted in PostgreSQL and queued in a local SQLite spool, but delivery and host capture are not guaranteed under disk exhaustion, queue saturation, network failure or host-level loss.
 
-[Live console](https://aegis-bpf-console.onrender.com) · [API health](https://aegis-bpf-api-preview.onrender.com/healthz) · [API status](https://aegis-bpf-api-preview.onrender.com/api/v1/status)\n\n[Source code](https://github.com/hunterkritik-byte/aegis-bpf) · [Issues](https://github.com/hunterkritik-byte/aegis-bpf/issues) · [Security policy](SECURITY.md)
+[Live console](https://aegis-bpf-console.onrender.com) · [API health](https://aegis-bpf-api-preview.onrender.com/healthz) · [API status](https://aegis-bpf-api-preview.onrender.com/api/v1/status)
+
+[Source code](https://github.com/hunterkritik-byte/aegis-bpf) · [Issues](https://github.com/hunterkritik-byte/aegis-bpf/issues) · [Security policy](SECURITY.md)
 
 ## What works today
 
@@ -35,15 +39,15 @@ BPF ring buffer
           |
           v
 Rust agent (Aya)
-  decode -> bounded queue -> HTTP batch
+  decode -> durable SQLite spool -> HTTP batch
           |
           v
 Rust API (Axum)
-  validate -> bounded recent-event buffer
+  authenticate -> validate -> PostgreSQL
           |
           v
-Next.js console
-  status + real process events
+Authenticated Next.js console
+  signed session -> server-side API proxy
 ```
 
 The shared event ABI is defined in `crates/aegis-common`. Its current version is 1 and its layout is 40 bytes. Changes to field order, alignment, or meaning require an ABI version change and coordinated updates to the eBPF program and agent.
@@ -159,10 +163,16 @@ Set `AEGIS_API_ORIGIN` in the web host's server-side environment before building
 | Variable | Used by | Default | Meaning |
 | --- | --- | --- | --- |
 | `PORT` | API | `8080` | HTTP listen port |
-| `DATABASE_URL` | API | required | PostgreSQL connection string for durable event storage |\n| `AEGIS_INGEST_TOKEN` | API + agent | required | Shared bearer token for event ingestion |\n| `AEGIS_READ_TOKEN` | API + Next.js server | required | Separate bearer token for status/event reads |\n| `AEGIS_EVENT_RETENTION_DAYS` | API | `30` | PostgreSQL event retention window (1–3650 days) |\n| `AEGIS_SPOOL_PATH` | Agent | `/var/lib/aegis-bpf/spool.sqlite3` | Local SQLite durable delivery spool |
+| `DATABASE_URL` | API | required | PostgreSQL connection string for durable event storage |
+| `AEGIS_INGEST_TOKEN` | API + agent | required | Shared bearer token for event ingestion |
+| `AEGIS_READ_TOKEN` | API + Next.js server | required | Separate bearer token for status/event reads |
+| `AEGIS_EVENT_RETENTION_DAYS` | API | `30` | PostgreSQL event retention window (1–3650 days) |
+| `AEGIS_SPOOL_PATH` | Agent | `/var/lib/aegis-bpf/spool.sqlite3` | Local SQLite durable delivery spool |
 | `AEGIS_API_URL` | Agent | `http://127.0.0.1:8080` | API base URL |
 | `AEGIS_BPF_OBJECT` | Agent | local release object path | Compiled eBPF object file |
-| `AEGIS_API_ORIGIN` | Next.js server | `http://127.0.0.1:8080` | API origin used by the authenticated server-side proxy |\n| `AEGIS_CONSOLE_PASSWORD` | Next.js server | required | Password for console sign-in |\n| `AEGIS_CONSOLE_SESSION_SECRET` | Next.js server | required | HMAC signing secret for 8-hour sessions (32+ characters) |
+| `AEGIS_API_ORIGIN` | Next.js server | `http://127.0.0.1:8080` | API origin used by the authenticated server-side proxy |
+| `AEGIS_CONSOLE_PASSWORD` | Next.js server | required | Password for console sign-in |
+| `AEGIS_CONSOLE_SESSION_SECRET` | Next.js server | required | HMAC signing secret for 8-hour sessions (32+ characters) |
 
 Both API tokens are mandatory and must be distinct, long random values. The API rejects unauthenticated ingestion and read requests. The Next.js proxy injects the read token server-side after the console session is validated. Use TLS between the agent and API whenever traffic crosses an untrusted network. Never put secrets in `NEXT_PUBLIC_*` variables or client-side code.
 
@@ -184,7 +194,7 @@ Returns `ready` when the HTTP service is accepting requests.
 
 ### `GET /api/v1/status`
 
-Returns observe-mode state, buffered event count, telemetry freshness and the receive time of the most recent event.
+Returns observe-mode state, persisted event count, telemetry freshness and the receive time of the most recent event.
 
 ### `GET /api/v1/events`
 
@@ -231,7 +241,11 @@ The repository includes `render.yaml` and `Dockerfile.api` for an API web servic
 
 **Important:** Render's ephemeral filesystem is not used for API event retention; PostgreSQL is the system of record. Configure database backups, monitor storage and retention, and protect the read token and console password. Do not treat this early preview as a compliance archive or a fully hardened production evidence store.
 
-### Linux service management\n\nFor a systemd-based Linux host, see [the agent service installation guide](deploy/systemd/README.md). It includes a unit file and protected environment-file example.\n\n### Web hosting
+### Linux service management
+
+For a systemd-based Linux host, see [the agent service installation guide](deploy/systemd/README.md). It includes a unit file and protected environment-file example.
+
+### Web hosting
 
 Deploy the `web` directory as a Next.js application. Configure the server-side environment variable:
 
@@ -251,11 +265,14 @@ The API container can be deployed to Cloud Run from the repository's `Dockerfile
 | --- | --- |
 | Agent cannot load the object | Confirm `AEGIS_BPF_OBJECT` points to the compiled eBPF file and that the file exists. |
 | Permission denied loading eBPF | Check kernel BPF configuration, privileges/capabilities and host security policy. |
-| API returns 401 on ingestion | Confirm API and agent use the exact same ingestion token. |\n| API returns 401 on reads | Confirm the Next.js server's `AEGIS_READ_TOKEN` matches the API's read token. |\n| Console shows 503 on login | Set `AEGIS_CONSOLE_PASSWORD` and a 32+ character `AEGIS_CONSOLE_SESSION_SECRET`. |
+| API returns 401 on ingestion | Confirm API and agent use the exact same ingestion token. |
+| API returns 401 on reads | Confirm the Next.js server's `AEGIS_READ_TOKEN` matches the API's read token. |
+| Console shows 503 on login | Set `AEGIS_CONSOLE_PASSWORD` and a 32+ character `AEGIS_CONSOLE_SESSION_SECRET`. |
 | API returns 422 | Confirm ABI version 1, event kind 1, nonzero PID and a non-empty command name. |
 | Console says API unavailable | Check API health and the web server's `AEGIS_API_ORIGIN`. |
 | Console says waiting for events | Confirm the agent is running, attached to the tracepoint and targeting the correct API. |
-| Agent backlog grows | Check API reachability, token configuration, spool disk space and agent logs. |\n| Duplicate events appear | Delivery is at-least-once; a lost acknowledgement can cause a retry after the database commit. |
+| Agent backlog grows | Check API reachability, token configuration, spool disk space and agent logs. |
+| Duplicate events appear | Delivery is at-least-once; a lost acknowledgement can cause a retry after the database commit. |
 
 ## Development and CI
 
@@ -282,15 +299,12 @@ The eBPF target is built separately with nightly as shown in the build section.
 - Run only on hosts you administer or are authorized to monitor.
 - Process names and identifiers can be sensitive operational data.
 - Use strong ingestion tokens and TLS on untrusted networks.
-- Restrict read access to the API; read endpoints are currently public unless protected by deployment/network controls.
+- Restrict access to both API read and ingestion tokens; keep the console password and session-signing secret private.
 - Do not treat this preview as a prevention product or durable audit log.
 - Report vulnerabilities privately using the process in [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
-- Durable agent spool and delivery acknowledgements.
-- Persistent API event storage with retention controls.
-- Authentication and authorization for console/API readers.
 - Event schema evolution and compatibility tests.
 - Container and process lineage context.
 - Explainable detection rules with evidence.
