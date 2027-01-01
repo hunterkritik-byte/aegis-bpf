@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use aya::{maps::RingBuf, programs::TracePoint, Ebpf};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{convert::TryInto, path::{Path, PathBuf}, time::Duration};
 use tokio::sync::mpsc;
