@@ -15,7 +15,7 @@ jobs:
         target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.85.0
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
@@ -27,9 +27,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.85.0
+      - uses: dtolnay/rust-toolchain@nightly
         with:
-          targets: bpfel-unknown-none
+          components: rust-src
       - uses: Swatinem/rust-cache@v2
       - run: cargo install bpf-linker --locked
-      - run: cargo build -p aegis-ebpf --release --target bpfel-unknown-none
+      - run: cargo +nightly build -Z build-std=core -p aegis-ebpf --release --target bpfel-unknown-none
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
