@@ -57,7 +57,7 @@ export default function Home() {
       <nav>
         <a className="logo" href="#">◈ AEGIS<span> / BPF</span></a>
         <div><a href="#platform">Platform</a><a href="#telemetry">Telemetry</a><a href="#architecture">Architecture</a><a href="https://github.com/hunterkritik-byte/aegis-bpf">GitHub ↗</a></div>
-        <a className="navbutton" href="https://github.com/hunterkritik-byte/aegis-bpf">Explore source ↗</a>
+        <div className="nav-actions"><a className="navbutton" href="https://github.com/hunterkritik-byte/aegis-bpf">Explore source ↗</a><a className="navbutton" href="/api/auth/logout">Sign out</a></div>
       </nav>
       <section className="hero">
         <div>
@@ -124,7 +124,7 @@ export default function Home() {
       </section>
       <section className="section status">
         <label>04 — PROJECT STATUS</label><h2>Built in the open.<br/><em>Evidence over estimates.</em></h2>
-        <p>The API exposes real events received from the Linux agent. When no agent is connected, the console says so rather than displaying fabricated metrics. The current API buffer is bounded and in-memory; persistent storage is a separate production-hardening step.</p>
+        <p>The API exposes real events received from the Linux agent. When no agent is connected, the console says so rather than displaying fabricated metrics. Events are persisted in PostgreSQL, the Linux agent keeps an acknowledged local SQLite spool, and console/API reads require authentication. Production readiness still depends on host validation, access operations and retention policy.</p>
         <div className="facts"><span>Kernel baseline <b>Linux 6.1+</b></span><span>Architectures <b>x86_64 · aarch64</b></span><span>Telemetry <b>{status?.telemetry ?? "Unknown"}</b></span><span>Enforcement <b>Not enabled</b></span></div>
       </section>
       <footer>◈ AEGIS / BPF <span>OPEN SOURCE · BUILT WITH RUST</span><a href="https://github.com/hunterkritik-byte/aegis-bpf">SOURCE CODE ↗</a></footer>
