@@ -81,6 +81,13 @@ async fn forward_events(
                     log::debug!("forwarded {} process events", batch.len());
                     break;
                 }
+                Ok(response) if response.status().is_client_error() => {
+                    log::error!(
+                        "event API rejected batch with {}; dropping this batch",
+                        response.status()
+                    );
+                    break;
+                }
                 Ok(response) => {
                     log::warn!("event API returned {}; retrying batch", response.status());
                 }
