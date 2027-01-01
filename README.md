@@ -121,8 +121,9 @@ Use the same token as the API:
 export AEGIS_API_URL=http://127.0.0.1:8080
 export AEGIS_INGEST_TOKEN='paste-the-same-private-token-here'
 export AEGIS_BPF_OBJECT="$PWD/target/bpfel-unknown-none/release/aegis-ebpf"
+cargo build --release -p aegis-agent
 sudo --preserve-env=AEGIS_API_URL,AEGIS_INGEST_TOKEN,AEGIS_BPF_OBJECT \
-  "$(command -v cargo)" run --release -p aegis-agent
+  ./target/release/aegis-agent
 ```
 
 The agent should log that observe mode is active and identify the API destination. Run ordinary commands in another terminal, then inspect:
