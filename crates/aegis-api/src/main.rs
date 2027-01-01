@@ -5,7 +5,7 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{postgres::PgPoolOptions, FromRow, PgPool};
+use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{env, net::SocketAddr, time::{Duration, SystemTime, UNIX_EPOCH}};
 use tokio::net::TcpListener;
 
