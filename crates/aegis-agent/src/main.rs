@@ -64,13 +64,17 @@ fn open_spool(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
-fn persist_event(connection: &mut Connection, event: &ProcessExecEvent) -> Result<bool> {
+fn persist_event_with_limit(connection: &mut Connection, event: &ProcessExecEvent, capacity: i64) -> Result<bool> {
     let tx = connection.transaction()?;
     let count: i64 = tx.query_row("SELECT COUNT(*) FROM pending_events", [], |row| row.get(0))?;
-    if count >= SPOOL_CAPACITY { return Ok(false); }
+    if count >= capacity { return Ok(false); }
     tx.execute("INSERT INTO pending_events(payload) VALUES (?1)", [serde_json::to_string(event)?])?;
     tx.commit()?;
     Ok(true)
+}
+
+fn persist_event(connection: &mut Connection, event: &ProcessExecEvent) -> Result<bool> {
+    persist_event_with_limit(connection, event, SPOOL_CAPACITY)
 }
 
 fn read_batch(path: &Path) -> Result<Vec<SpoolRecord>> {
@@ -99,15 +103,34 @@ fn acknowledge_batch(path: &Path, ids: &[i64]) -> Result<()> {
 }
 
 async fn persist_events(mut receiver: mpsc::Receiver<ProcessExecEvent>, spool_path: PathBuf) {
-    let mut connection = match open_spool(&spool_path) {
-        Ok(connection) => connection,
-        Err(error) => { log::error!("cannot open durable spool {}: {error}", spool_path.display()); return; }
+    let mut connection = loop {
+        match open_spool(&spool_path) {
+            Ok(connection) => break connection,
+            Err(error) => {
+                log::error!("cannot open durable spool {}; retrying: {error}", spool_path.display());
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
     };
     while let Some(event) = receiver.recv().await {
-        match persist_event(&mut connection, &event) {
-            Ok(true) => {}
-            Ok(false) => log::error!("durable spool reached its {SPOOL_CAPACITY}-event limit; event dropped"),
-            Err(error) => log::error!("cannot persist event to local spool: {error}"),
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            match persist_event(&mut connection, &event) {
+                Ok(true) => break,
+                Ok(false) => {
+                    log::error!("durable spool reached its {SPOOL_CAPACITY}-event limit; holding current event and pausing ingestion");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                Err(error) => {
+                    log::error!("cannot persist event; holding current event and retrying: {error}");
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                    match open_spool(&spool_path) {
+                        Ok(reopened) => connection = reopened,
+                        Err(reopen_error) => log::error!("cannot reopen spool {}; retrying: {reopen_error}", spool_path.display()),
+                    }
+                }
+            }
         }
     }
 }
@@ -213,15 +236,65 @@ mod tests {
         let mut bytes=[0_u8;EVENT_SIZE]; bytes[0..2].copy_from_slice(&99_u16.to_ne_bytes());
         assert!(decode_event(&bytes).unwrap().is_none());
     }
+    fn test_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("aegis-spool-{label}-{}-{}.sqlite",std::process::id(),std::thread::current().name().unwrap_or("test")))
+    }
+    fn test_event(pid: u32, comm: &str) -> ProcessExecEvent {
+        ProcessExecEvent{abi_version:1,kind:1,pid,uid:1000,gid:1000,timestamp_ns:9,comm:comm.into()}
+    }
+    fn cleanup_spool(path: &Path) {
+        let _=std::fs::remove_file(path);
+        let _=std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _=std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
     #[test]
     fn sqlite_spool_persists_until_acknowledged() {
-        let path=std::env::temp_dir().join(format!("aegis-spool-test-{}.sqlite",std::process::id()));
-        let _=std::fs::remove_file(&path);
+        let path=test_path("ack"); cleanup_spool(&path);
         let mut db=open_spool(&path).unwrap();
-        let event=ProcessExecEvent{abi_version:1,kind:1,pid:7,uid:1000,gid:1000,timestamp_ns:9,comm:"bash".into()};
-        assert!(persist_event(&mut db,&event).unwrap());
+        assert!(persist_event(&mut db,&test_event(7,"bash")).unwrap());
+        drop(db); // Simulate an agent process restart before delivery.
         let records=read_batch(&path).unwrap(); assert_eq!(records.len(),1); assert_eq!(records[0].event.pid,7);
         acknowledge_batch(&path,&[records[0].id]).unwrap(); assert!(read_batch(&path).unwrap().is_empty());
-        drop(db); let _=std::fs::remove_file(&path); let _=std::fs::remove_file(path.with_extension("sqlite-wal")); let _=std::fs::remove_file(path.with_extension("sqlite-shm"));
+        cleanup_spool(&path);
+    }
+    #[test]
+    fn sqlite_spool_recovers_and_drains_a_sustained_burst() {
+        let path=test_path("burst"); cleanup_spool(&path);
+        let mut db=open_spool(&path).unwrap();
+        for pid in 1..=1024 { assert!(persist_event(&mut db,&test_event(pid,"load-test")).unwrap()); }
+        drop(db); // Re-open as a fresh process would.
+        let mut delivered=0;
+        loop {
+            let batch=read_batch(&path).unwrap();
+            if batch.is_empty() { break; }
+            assert!(batch.len()<=BATCH_SIZE);
+            delivered+=batch.len();
+            let ids:Vec<_>=batch.iter().map(|record|record.id).collect();
+            acknowledge_batch(&path,&ids).unwrap();
+        }
+        assert_eq!(delivered,1024);
+        cleanup_spool(&path);
+    }
+    #[test]
+    fn sqlite_spool_enforces_capacity_without_overwriting_pending_events() {
+        let path=test_path("capacity"); cleanup_spool(&path);
+        let mut db=open_spool(&path).unwrap();
+        assert!(persist_event_with_limit(&mut db,&test_event(1,"one"),1).unwrap());
+        assert!(!persist_event_with_limit(&mut db,&test_event(2,"two"),1).unwrap());
+        assert_eq!(read_batch(&path).unwrap().len(),1);
+        cleanup_spool(&path);
+    }
+    #[test]
+    fn sqlite_spool_reports_disk_full_and_recovers_when_space_returns() {
+        let path=test_path("full"); cleanup_spool(&path);
+        let mut db=open_spool(&path).unwrap();
+        let page_count:i64=db.query_row("PRAGMA page_count",[],|row|row.get(0)).unwrap();
+        db.pragma_update(None,"max_page_count",page_count).unwrap();
+        let large=test_event(1,&"x".repeat(64*1024));
+        assert!(persist_event(&mut db,&large).is_err());
+        db.pragma_update(None,"max_page_count",2_147_483_646_i64).unwrap();
+        assert!(persist_event(&mut db,&test_event(2,"recovered")).unwrap());
+        assert_eq!(read_batch(&path).unwrap().len(),1);
+        cleanup_spool(&path);
     }
 }
