@@ -75,7 +75,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> Result<Jso
     let row = sqlx::query_as::<_, (i64, Option<i64>)>(
         "SELECT COUNT(*), MAX(received_at) FROM process_events"
     ).fetch_one(&state.db).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let connected = row.1.is_some_and(|at| now_seconds().saturating_sub(at) <= 30);
+    let connected = row.1.is_some_and(|at| now_seconds().saturating_sub(at as u64) <= 30);
     Ok(Json(Status {
         status: "ok", service: "aegis-bpf-api", api: "v1", mode: "observe",
         telemetry: if connected { "receiving" } else { "waiting" },
