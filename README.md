@@ -4,7 +4,7 @@
 
 AEGIS-BPF is an open-source, observe-only Linux runtime sensor and event console. A Rust eBPF program observes process execution, an Aya userspace agent forwards versioned events, a Rust API validates and exposes them, and a Next.js console displays the real API data.
 
-> **Project maturity:** early development / preview. The current release is suitable for controlled testing on Linux hosts you administer. It is not a hardened endpoint security product. It does not block processes, prevent attacks, or provide guaranteed event retention.
+> **Project maturity:** early development / preview. The current release is suitable for controlled testing on Linux hosts you administer. It is not a hardened endpoint security product. It does not block processes or prevent attacks. Events are persisted in PostgreSQL and queued in a local SQLite spool, but delivery and host capture are not guaranteed under disk exhaustion, queue saturation, network failure or host-level loss.
 
 [Live console](https://aegis-bpf-console.onrender.com) · [API health](https://aegis-bpf-api-preview.onrender.com/healthz) · [API status](https://aegis-bpf-api-preview.onrender.com/api/v1/status)\n\n[Source code](https://github.com/hunterkritik-byte/aegis-bpf) · [Issues](https://github.com/hunterkritik-byte/aegis-bpf/issues) · [Security policy](SECURITY.md)
 
@@ -14,12 +14,12 @@ AEGIS-BPF is an open-source, observe-only Linux runtime sensor and event console
 | --- | --- |
 | eBPF sensor | Rust `aya-ebpf` tracepoint program for `sched_process_exec` |
 | Event ABI | Versioned fixed-size event with PID, UID, GID, kernel timestamp and command |
-| Userspace agent | Aya ring-buffer reader, JSON batch sender and bounded in-memory retry queue |
-| HTTP API | Health/readiness, event ingestion, status and recent-event endpoints |
-| Web console | Reads actual API status and recent events; no fabricated detections or scores |
+| Userspace agent | Aya ring-buffer reader, durable SQLite spool, acknowledged JSON batch delivery |
+| HTTP API | Health/readiness, authenticated event ingestion and authenticated status/event reads backed by PostgreSQL |
+| Web console | Password-protected console with signed 8-hour sessions and server-side authenticated API proxy |
 | Operating mode | Observe only; no blocking or automatic remediation |
 
-The API currently stores its recent event window in process memory. Restarting the API clears that window. The agent retry queue is also memory-only, so a process restart loses queued events. This is an explicit preview limitation, not durable delivery.
+The API persists events in PostgreSQL. The agent writes events to a local SQLite spool before delivery and removes them only after a successful API response. Delivery is at-least-once: if the API commits a batch but the acknowledgement is lost, the agent can resend it and duplicate records may appear. The spool is capped at 100,000 pending events; monitor its disk usage and logs. The kernel ring buffer and in-memory handoff channel can still overflow under load, so this is not a lossless capture guarantee.
 
 ## Architecture
 
@@ -97,7 +97,7 @@ The eBPF object is generated at:
 
 ### 4. Start the API
 
-Set a long, private ingestion token. Do not commit it to Git or expose it in browser-side configuration.
+Set a database connection string, separate long private ingestion and read tokens, and an event-retention window. Do not commit secrets to Git or expose them in browser-side configuration.
 
 ```bash
 export AEGIS_INGEST_TOKEN="$(openssl rand -hex 32)"
@@ -115,7 +115,7 @@ curl --fail http://127.0.0.1:8080/api/v1/status
 
 ### 5. Start the agent
 
-Use the same token as the API:
+Use the same ingestion token as the API. The agent persists pending events to `/var/lib/aegis-bpf/spool.sqlite3` by default; override this with `AEGIS_SPOOL_PATH` if needed. Ensure the directory is writable by the agent and included in your host backup policy:
 
 ```bash
 export AEGIS_API_URL=http://127.0.0.1:8080
@@ -143,7 +143,7 @@ npm install
 AEGIS_API_ORIGIN=http://127.0.0.1:8080 npm run dev
 ```
 
-Open `http://localhost:3000`. The browser calls the Next.js same-origin `/api/v1/*` routes, and the Next.js server proxies those requests to `AEGIS_API_ORIGIN`. The ingestion token is never sent to the browser.
+Open `http://localhost:3000`. The browser calls the Next.js same-origin `/api/v1/*` routes, and the Next.js server proxies those requests to `AEGIS_API_ORIGIN` using `AEGIS_READ_TOKEN`. The browser never receives the API read or ingestion token. Configure `AEGIS_CONSOLE_PASSWORD` and a separate random `AEGIS_CONSOLE_SESSION_SECRET` (at least 32 characters); users must sign in at `/login`. Sessions expire after eight hours.
 
 For a production web build:
 
@@ -159,16 +159,16 @@ Set `AEGIS_API_ORIGIN` in the web host's server-side environment before building
 | Variable | Used by | Default | Meaning |
 | --- | --- | --- | --- |
 | `PORT` | API | `8080` | HTTP listen port |
-| `AEGIS_INGEST_TOKEN` | API + agent | unset | Shared bearer token for event ingestion |
+| `DATABASE_URL` | API | required | PostgreSQL connection string for durable event storage |\n| `AEGIS_INGEST_TOKEN` | API + agent | required | Shared bearer token for event ingestion |\n| `AEGIS_READ_TOKEN` | API + Next.js server | required | Separate bearer token for status/event reads |\n| `AEGIS_EVENT_RETENTION_DAYS` | API | `30` | PostgreSQL event retention window (1–3650 days) |\n| `AEGIS_SPOOL_PATH` | Agent | `/var/lib/aegis-bpf/spool.sqlite3` | Local SQLite durable delivery spool |
 | `AEGIS_API_URL` | Agent | `http://127.0.0.1:8080` | API base URL |
 | `AEGIS_BPF_OBJECT` | Agent | local release object path | Compiled eBPF object file |
-| `AEGIS_API_ORIGIN` | Next.js server | `http://127.0.0.1:8080` | API origin used by the Next.js rewrite |
+| `AEGIS_API_ORIGIN` | Next.js server | `http://127.0.0.1:8080` | API origin used by the authenticated server-side proxy |\n| `AEGIS_CONSOLE_PASSWORD` | Next.js server | required | Password for console sign-in |\n| `AEGIS_CONSOLE_SESSION_SECRET` | Next.js server | required | HMAC signing secret for 8-hour sessions (32+ characters) |
 
-For any network-accessible API, configure a strong `AEGIS_INGEST_TOKEN`. If it is unset, ingestion is unauthenticated. Use TLS between the agent and API whenever traffic crosses an untrusted network. Do not put the token in `NEXT_PUBLIC_*` variables or client-side code.
+Both API tokens are mandatory and must be distinct, long random values. The API rejects unauthenticated ingestion and read requests. The Next.js proxy injects the read token server-side after the console session is validated. Use TLS between the agent and API whenever traffic crosses an untrusted network. Never put secrets in `NEXT_PUBLIC_*` variables or client-side code.
 
 ## HTTP API
 
-All JSON endpoints are currently unauthenticated for read access. Protect the API behind a trusted network boundary if event metadata must remain private.
+`GET /api/v1/status` and `GET /api/v1/events` require `Authorization: Bearer <AEGIS_READ_TOKEN>`. `POST /api/v1/events` requires the separate `AEGIS_INGEST_TOKEN`. Health and readiness endpoints remain unauthenticated for platform probes.
 
 ### `GET /healthz`
 
@@ -188,7 +188,7 @@ Returns observe-mode state, buffered event count, telemetry freshness and the re
 
 ### `GET /api/v1/events`
 
-Returns up to 100 buffered events, newest first.
+Returns up to 100 persisted events, newest first.
 
 ### `POST /api/v1/events`
 
@@ -229,7 +229,7 @@ The repository includes `render.yaml` and `Dockerfile.api` for an API web servic
 4. Deploy and check `https://<your-api-host>/healthz`.
 5. Set the same token on each agent that should submit events.
 
-**Important:** a free or ephemeral service filesystem is not durable event storage. The current API buffer is in memory and resets on restart. Do not use this preview deployment as a compliance archive or production evidence store.
+**Important:** Render's ephemeral filesystem is not used for API event retention; PostgreSQL is the system of record. Configure database backups, monitor storage and retention, and protect the read token and console password. Do not treat this early preview as a compliance archive or a fully hardened production evidence store.
 
 ### Linux service management\n\nFor a systemd-based Linux host, see [the agent service installation guide](deploy/systemd/README.md). It includes a unit file and protected environment-file example.\n\n### Web hosting
 
@@ -239,7 +239,7 @@ Deploy the `web` directory as a Next.js application. Configure the server-side e
 AEGIS_API_ORIGIN=https://<your-api-host>
 ```
 
-The web application does not need the ingestion token. Confirm that `/api/v1/status` works through the web origin after deployment.
+Configure `AEGIS_READ_TOKEN`, `AEGIS_CONSOLE_PASSWORD` and `AEGIS_CONSOLE_SESSION_SECRET` as private server-side variables. The web application does not need the ingestion token. Visit `/login` and confirm authenticated status/event reads work.
 
 ### Google Cloud Run
 
@@ -251,11 +251,11 @@ The API container can be deployed to Cloud Run from the repository's `Dockerfile
 | --- | --- |
 | Agent cannot load the object | Confirm `AEGIS_BPF_OBJECT` points to the compiled eBPF file and that the file exists. |
 | Permission denied loading eBPF | Check kernel BPF configuration, privileges/capabilities and host security policy. |
-| API returns 401 | Confirm API and agent use the exact same ingestion token. |
+| API returns 401 on ingestion | Confirm API and agent use the exact same ingestion token. |\n| API returns 401 on reads | Confirm the Next.js server's `AEGIS_READ_TOKEN` matches the API's read token. |\n| Console shows 503 on login | Set `AEGIS_CONSOLE_PASSWORD` and a 32+ character `AEGIS_CONSOLE_SESSION_SECRET`. |
 | API returns 422 | Confirm ABI version 1, event kind 1, nonzero PID and a non-empty command name. |
 | Console says API unavailable | Check API health and the web server's `AEGIS_API_ORIGIN`. |
 | Console says waiting for events | Confirm the agent is running, attached to the tracepoint and targeting the correct API. |
-| Events disappear after restart | Expected in this preview: the API and agent queues are in-memory. |
+| Agent backlog grows | Check API reachability, token configuration, spool disk space and agent logs. |\n| Duplicate events appear | Delivery is at-least-once; a lost acknowledgement can cause a retry after the database commit. |
 
 ## Development and CI
 
