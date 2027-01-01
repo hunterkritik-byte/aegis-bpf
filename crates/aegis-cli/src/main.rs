@@ -1,0 +1,1 @@
+use clap::{Parser,Subcommand};#[derive(Parser)]#[command(name="aegis")]struct Cli{#[command(subcommand)]cmd:Cmd}#[derive(Subcommand)]enum Cmd{Doctor}fn main(){match Cli::parse().cmd{Cmd::Doctor=>println!("AEGIS-BPF 0.1.0 | Linux 6.1+ | x86_64/aarch64 | observe+detect | Rust eBPF")}}
