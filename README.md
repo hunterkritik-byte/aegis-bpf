@@ -6,7 +6,7 @@ AEGIS-BPF is an open-source, observe-only Linux runtime sensor and event console
 
 > **Project maturity:** early development / preview. The current release is suitable for controlled testing on Linux hosts you administer. It is not a hardened endpoint security product. It does not block processes, prevent attacks, or provide guaranteed event retention.
 
-[Source code](https://github.com/hunterkritik-byte/aegis-bpf) · [Issues](https://github.com/hunterkritik-byte/aegis-bpf/issues) · [Security policy](SECURITY.md)
+[Live console](https://aegis-bpf-console.onrender.com) · [API health](https://aegis-bpf-api-preview.onrender.com/healthz) · [API status](https://aegis-bpf-api-preview.onrender.com/api/v1/status)\n\n[Source code](https://github.com/hunterkritik-byte/aegis-bpf) · [Issues](https://github.com/hunterkritik-byte/aegis-bpf/issues) · [Security policy](SECURITY.md)
 
 ## What works today
 
