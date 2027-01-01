@@ -1,0 +1,1 @@
+import type {Metadata} from "next";import "./globals.css";export const metadata:Metadata={title:"AEGIS-BPF — Runtime security from the kernel up",description:"Pure Rust eBPF runtime visibility for Linux and container workloads."};export default function RootLayout({children}:{children:React.ReactNode}){return <html lang="en"><body>{children}</body></html>}

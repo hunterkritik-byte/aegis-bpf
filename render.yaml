@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: aegis-bpf-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.api
+    healthCheckPath: /healthz
+    autoDeploy: true

@@ -1,0 +1,20 @@
+[Unit]
+Description=AEGIS-BPF Linux process telemetry agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=/etc/aegis/aegis-agent.env
+ExecStart=/usr/local/bin/aegis-agent
+Restart=on-failure
+RestartSec=3
+StateDirectory=aegis-bpf
+StateDirectoryMode=0750
+# The agent needs privileges to load and attach its eBPF tracepoint program.
+# Review host-specific capability requirements before replacing User=root.
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target
