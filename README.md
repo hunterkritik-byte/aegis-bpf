@@ -1,2 +1,1 @@
-# aegis-bpf
-Real-time kernel-level security monitor in Rust &amp; eBPF detecting privilege escalation (commit_creds), container breakouts, and anomalous syscalls across Linux, Cloud, and Android environments.
+AegisBPF is a lightweight, zero-trust runtime security agent written entirely in Rust using eBPF (aya-rs). Designed to protect cloud-native container workloads and hardened Linux/Android environments, it hooks critical kernel tracepoints and LSM interfaces (commit_creds, sys_enter_execve, sys_enter_setns) to detect privilege escalation, namespace breakouts, and unauthorized process execution with near-zero overhead.
