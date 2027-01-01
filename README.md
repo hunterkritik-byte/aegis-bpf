@@ -87,7 +87,7 @@ cargo install bpf-linker --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --exclude aegis-ebpf --all-targets -- -D warnings
 cargo test --workspace --exclude aegis-ebpf
-cargo build --workspace --release
+cargo build --workspace --exclude aegis-ebpf --release
 cargo +nightly build -Z build-std=core -p aegis-ebpf --release --target bpfel-unknown-none
 ```
 
@@ -231,7 +231,7 @@ The repository includes `render.yaml` and `Dockerfile.api` for an API web servic
 
 **Important:** a free or ephemeral service filesystem is not durable event storage. The current API buffer is in memory and resets on restart. Do not use this preview deployment as a compliance archive or production evidence store.
 
-### Web hosting
+### Linux service management\n\nFor a systemd-based Linux host, see [the agent service installation guide](deploy/systemd/README.md). It includes a unit file and protected environment-file example.\n\n### Web hosting
 
 Deploy the `web` directory as a Next.js application. Configure the server-side environment variable:
 
