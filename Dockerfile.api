@@ -1,8 +1,9 @@
-FROM rust:1.85-bookworm AS build
+FROM rust:slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml rust-toolchain.toml ./
 COPY crates ./crates
 RUN cargo build --release -p aegis-api
+
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 aegis
 COPY --from=build /src/target/release/aegis-api /usr/local/bin/aegis-api
