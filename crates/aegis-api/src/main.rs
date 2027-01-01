@@ -51,6 +51,14 @@ struct Status {
     last_event_at: Option<u64>,
 }
 
+fn valid_event(event: &ProcessExecEvent) -> bool {
+    event.abi_version == 1
+        && event.kind == 1
+        && event.pid > 0
+        && !event.comm.trim().is_empty()
+        && event.comm.len() <= 64
+}
+
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "status": "ok",
@@ -91,24 +99,17 @@ async fn ingest(
     Json(batch): Json<Vec<ProcessExecEvent>>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
     if let Some(expected) = &state.ingest_token {
-        let expected_header = format!("Bearer {expected}");
         let supplied = headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok());
-        if supplied != Some(expected_header.as_str()) {
+        if supplied != Some(format!("Bearer {expected}").as_str()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
     }
     if batch.is_empty() || batch.len() > MAX_BATCH {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if batch.iter().any(|event| {
-        event.abi_version != 1
-            || event.kind != 1
-            || event.pid == 0
-            || event.comm.is_empty()
-            || event.comm.len() > 64
-    }) {
+    if batch.iter().any(|event| !valid_event(event)) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
 
@@ -158,4 +159,42 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(address).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_event() -> ProcessExecEvent {
+        ProcessExecEvent {
+            abi_version: 1,
+            kind: 1,
+            pid: 123,
+            uid: 1000,
+            gid: 1000,
+            timestamp_ns: 456,
+            comm: "bash".to_owned(),
+        }
+    }
+
+    #[test]
+    fn accepts_valid_process_event() {
+        assert!(valid_event(&sample_event()));
+    }
+
+    #[test]
+    fn rejects_invalid_abi_kind_pid_and_command() {
+        let mut event = sample_event();
+        event.abi_version = 2;
+        assert!(!valid_event(&event));
+        let mut event = sample_event();
+        event.kind = 2;
+        assert!(!valid_event(&event));
+        let mut event = sample_event();
+        event.pid = 0;
+        assert!(!valid_event(&event));
+        let mut event = sample_event();
+        event.comm = " ".to_owned();
+        assert!(!valid_event(&event));
+    }
 }
