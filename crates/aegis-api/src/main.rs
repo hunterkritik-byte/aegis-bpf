@@ -91,10 +91,11 @@ async fn ingest(
     Json(batch): Json<Vec<ProcessExecEvent>>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
     if let Some(expected) = &state.ingest_token {
+        let expected_header = format!("Bearer {expected}");
         let supplied = headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok());
-        if supplied != Some(&format!("Bearer {expected}")) {
+        if supplied != Some(expected_header.as_str()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
     }
@@ -117,14 +118,14 @@ async fn ingest(
         if events.len() == EVENT_CAPACITY {
             events.pop_front();
         }
-        events.push_back(StoredEvent {
-            received_at,
-            event,
-        });
+        events.push_back(StoredEvent { received_at, event });
     }
     Ok((
         StatusCode::ACCEPTED,
-        Json(serde_json::json!({ "accepted": true, "events_buffered": events.len() })),
+        Json(serde_json::json!({
+            "accepted": true,
+            "events_buffered": events.len()
+        })),
     ))
 }
 
@@ -143,7 +144,9 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(8080);
     let state = AppState {
         events: Arc::new(RwLock::new(VecDeque::with_capacity(EVENT_CAPACITY))),
-        ingest_token: env::var("AEGIS_INGEST_TOKEN").ok().filter(|value| !value.is_empty()),
+        ingest_token: env::var("AEGIS_INGEST_TOKEN")
+            .ok()
+            .filter(|value| !value.is_empty()),
     };
     let app = Router::new()
         .route("/healthz", get(health))
