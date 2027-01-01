@@ -2,7 +2,7 @@ FROM rust:slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml rust-toolchain.toml ./
 COPY crates ./crates
-RUN cargo build --release -p aegis-api
+RUN cargo test -p aegis-agent -p aegis-api && cargo build --release -p aegis-agent -p aegis-api
 
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 aegis
