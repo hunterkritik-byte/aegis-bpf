@@ -28,4 +28,4 @@ sudo systemctl status aegis-agent
 sudo journalctl -u aegis-agent -f
 ```
 
-The agent is observe-only. It does not block or terminate processes. Its retry queue is memory-only: a host restart or agent restart loses queued events, and a full queue drops new events. Do not treat this preview as a durable audit pipeline.
+The agent is observe-only. It does not block or terminate processes. Events are persisted to a local SQLite spool at `/var/lib/aegis-bpf/spool.sqlite3` by default and retained until the API acknowledges delivery. Protect this directory and include it in host backup/monitoring policy. A full 100,000-event spool stops accepting additional events; monitor logs and disk capacity. The in-memory handoff queue can still overflow under extreme load, so this is not a lossless capture guarantee.
